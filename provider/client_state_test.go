@@ -128,7 +128,7 @@ func TestSubmissionInvalidatesNegativeLookup(t *testing.T) {
 	if result, err := client.FetchMovie(t.Context(), idTarget(ItemKindMovie, "123", "", ""), 0); err != nil || result != nil {
 		t.Fatalf("initial result = %+v, %v", result, err)
 	}
-	if _, err := client.submitSegment(t.Context(), submitRequest{TvdbID: new(int64(123)), Type: "movie", Segment: "intro"}); err != nil {
+	if _, err := client.submitSegment(t.Context(), submitRequest{TvdbID: new(int64(123)), Type: "movie", Segment: "intro"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if result, err := client.FetchMovie(t.Context(), idTarget(ItemKindMovie, "123", "", ""), 0); err != nil || result == nil || len(result.Intro) != 1 {

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
@@ -149,6 +150,33 @@ func TestMarkerServerSubmitRateLimitMapsRetryInfo(t *testing.T) {
 }
 
 func floatPtr(v float64) *float64 { return &v }
+
+// The host names the detector that produced a marker in SubmitMarkerRequest's
+// algorithm field. The plugin has no other channel for it, so it must reach the
+// provider and ride the submission's User-Agent.
+func TestMarkerServerSubmitPassesTheAlgorithmToTheUserAgent(t *testing.T) {
+	var gotAgent string
+	server := testMarkerServer(t, func(w http.ResponseWriter, r *http.Request) {
+		gotAgent = r.Header.Get("User-Agent")
+		_, _ = w.Write([]byte(`{"ok":true,"submissions":[{"id":"abc","status":"pending"}]}`))
+	}, "secret-key")
+
+	if _, err := server.SubmitMarker(context.Background(), &pluginv1.SubmitMarkerRequest{
+		ItemType:        "episode",
+		ExternalIds:     &pluginv1.MarkerExternalIDs{TvdbId: "123"},
+		SeasonNumber:    1,
+		EpisodeNumber:   2,
+		Segment:         "intro",
+		DurationSeconds: 1800,
+		EndSeconds:      floatPtr(60),
+		Algorithm:       "chromaprint:v5",
+	}); err != nil {
+		t.Fatalf("SubmitMarker: %v", err)
+	}
+	if !strings.Contains(gotAgent, "detection=chromaprint:v5") {
+		t.Errorf("User-Agent = %q, want it to name the detection algorithm", gotAgent)
+	}
+}
 
 func TestMarkerServerReportsNoSegmentAsAnAbsentSegment(t *testing.T) {
 	server := testMarkerServer(t, func(w http.ResponseWriter, _ *http.Request) {

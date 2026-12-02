@@ -240,7 +240,7 @@ func (p *Provider) SubmitMarker(ctx context.Context, req SubmissionRequest) (Sub
 		return SubmissionResult{}, err
 	}
 
-	resp, err := p.client.submitSegment(ctx, body)
+	resp, err := p.client.submitSegment(ctx, body, req.Algorithm)
 	if err != nil {
 		return SubmissionResult{}, err
 	}

@@ -25,7 +25,19 @@ const (
 	defaultTimeout  = 15 * time.Second
 	defaultCacheTTL = 24 * time.Hour
 	maxCacheEntries = 1024
-	clientUserAgent = "Silo-Server-TheIntroDB-Plugin/1.0 (+https://github.com/Silo-Server/silo-plugin-markers-theintrodb)"
+	// Every request's User-Agent starts with userAgentProduct. Only a
+	// submission adds anything to the comment (see submissionUserAgent);
+	// every other request sends clientUserAgent.
+	userAgentProduct = "Silo-Server-TheIntroDB-Plugin/1.0"
+	userAgentURL     = "+https://github.com/Silo-Server/silo-plugin-markers-theintrodb"
+	clientUserAgent  = userAgentProduct + " (" + userAgentURL + ")"
+	// markerDetectionParam names the marker's detection algorithm inside the
+	// User-Agent's comment. See submissionUserAgent.
+	markerDetectionParam = "detection="
+	// maxDetectionLength bounds the algorithm tag a User-Agent comment
+	// carries. The host's identifiers are short ("chromaprint:v5",
+	// "manual:v1"); a longer value is not one of them.
+	maxDetectionLength = 64
 	// Missing and partial responses are deliberately short-lived. A later
 	// playback should be able to discover newly contributed intro or credits
 	// markers without hammering TheIntroDB on repeated starts.
@@ -35,6 +47,43 @@ const (
 	// the provider for this long.
 	defaultBlockedCooldown = 5 * time.Minute
 )
+
+// submissionUserAgent is the User-Agent for a submission whose marker the host
+// describes with a detection algorithm. TheIntroDB's /submit body has no field
+// for how a marker was produced, but TheIntroDB stores the request's User-Agent
+// with the submission and shows it to its moderators. Carrying the algorithm
+// there lets a moderator tell a locally detected marker ("chromaprint:v5", or
+// "chromaprint:v4" from an older detector) from one a person placed
+// ("manual:v1"). TheIntroDB never uses the header to accept, reject, or weigh a
+// submission. The algorithm goes in the comment because identifiers such as
+// "chromaprint:v5" are not valid product tokens.
+func submissionUserAgent(detection string) string {
+	detection = sanitizeDetection(detection)
+	if detection == "" {
+		return clientUserAgent
+	}
+	return userAgentProduct + " (" + markerDetectionParam + detection + "; " + userAgentURL + ")"
+}
+
+// sanitizeDetection returns detection when a User-Agent comment can carry it
+// verbatim, and otherwise empty. The host owns the identifier's alphabet, so
+// only what the grammar forbids is rejected: a comment ends at ")" and nests at
+// "(", a backslash starts a quoted pair, and a header is one line of printable
+// text. Anything else is dropped whole rather than escaped, because a mangled
+// identifier tells TheIntroDB nothing and escaping could still break the
+// header.
+func sanitizeDetection(detection string) string {
+	detection = strings.TrimSpace(detection)
+	if detection == "" || len(detection) > maxDetectionLength {
+		return ""
+	}
+	for _, r := range detection {
+		if r < ' ' || r > '~' || r == '(' || r == ')' || r == '\\' {
+			return ""
+		}
+	}
+	return detection
+}
 
 // TheIntroDB meters each request against a 10-second burst window and reports
 // the lookup ceiling in X-RateLimit-Limit: 30 anonymously and, per its docs,
@@ -237,7 +286,7 @@ func (c *Client) fetch(ctx context.Context, q url.Values) (*mediaResponse, error
 
 func (c *Client) fetchMedia(ctx context.Context, reqURL, apiKey string) (*mediaResponse, error) {
 	for attempt := 0; ; attempt++ {
-		resp, err := c.do(ctx, c.lookupLimiter, http.MethodGet, reqURL, nil, apiKey)
+		resp, err := c.do(ctx, c.lookupLimiter, http.MethodGet, reqURL, nil, apiKey, clientUserAgent)
 		if err != nil {
 			return nil, fmt.Errorf("introdb: request failed: %w", err)
 		}
@@ -356,8 +405,10 @@ func closeResponse(resp *http.Response) {
 // submitSegment contributes a single segment via POST /v4/submit. The API key
 // is required (submissions are credited to that account); returns an error if
 // none is configured. Submissions are not cached. On 429 the usage-limit reset
-// is surfaced in the error so callers can back off.
-func (c *Client) submitSegment(ctx context.Context, body submitRequest) (*submitResponse, error) {
+// is surfaced in the error so callers can back off. detection is the host's
+// algorithm tag for the marker, sent in the User-Agent (see
+// submissionUserAgent); an empty one sends the plain client identity.
+func (c *Client) submitSegment(ctx context.Context, body submitRequest, detection string) (*submitResponse, error) {
 	c.mu.RLock()
 	baseURL := c.baseURL
 	apiKey := c.apiKey
@@ -375,7 +426,7 @@ func (c *Client) submitSegment(ctx context.Context, body submitRequest) (*submit
 	if err != nil {
 		return nil, fmt.Errorf("introdb: marshal submit: %w", err)
 	}
-	resp, err := c.do(ctx, c.writeLimiter, http.MethodPost, baseURL+"/submit", bytes.NewReader(payload), apiKey)
+	resp, err := c.do(ctx, c.writeLimiter, http.MethodPost, baseURL+"/submit", bytes.NewReader(payload), apiKey, submissionUserAgent(detection))
 	if err != nil {
 		return nil, fmt.Errorf("introdb: submit request failed: %w", err)
 	}
@@ -405,7 +456,7 @@ func (c *Client) fetchUserStats(ctx context.Context) (*userStatsResponse, error)
 	if apiKey == "" {
 		return nil, fmt.Errorf("introdb: user stats require an API key")
 	}
-	resp, err := c.do(ctx, c.writeLimiter, http.MethodGet, baseURL+"/user/stats", nil, apiKey)
+	resp, err := c.do(ctx, c.writeLimiter, http.MethodGet, baseURL+"/user/stats", nil, apiKey, clientUserAgent)
 	if err != nil {
 		return nil, fmt.Errorf("introdb: stats request failed: %w", err)
 	}
@@ -476,7 +527,8 @@ func errorReason(resp *http.Response) string {
 	return reason
 }
 
-func (c *Client) do(ctx context.Context, limiter *rate.Limiter, method, endpoint string, body io.Reader, apiKey string) (*http.Response, error) {
+// do sends one request with userAgent as its User-Agent header.
+func (c *Client) do(ctx context.Context, limiter *rate.Limiter, method, endpoint string, body io.Reader, apiKey, userAgent string) (*http.Response, error) {
 	if err := limiter.Wait(ctx); err != nil {
 		return nil, err
 	}
@@ -485,7 +537,7 @@ func (c *Client) do(ctx context.Context, limiter *rate.Limiter, method, endpoint
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", clientUserAgent)
+	req.Header.Set("User-Agent", userAgent)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
