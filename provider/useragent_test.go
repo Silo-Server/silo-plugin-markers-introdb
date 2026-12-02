@@ -43,9 +43,9 @@ func submissionRequest(algorithm string) SubmissionRequest {
 }
 
 func TestSubmitMarkerNamesTheDetectionAlgorithmInTheUserAgent(t *testing.T) {
-	// TheIntroDB stores a submission's User-Agent as its source, so this is
-	// where the detector version has to appear for the community to tell how
-	// a marker was produced.
+	// TheIntroDB stores a submission's User-Agent and shows it to its
+	// moderators, so this is where the detector version has to appear for
+	// them to tell how a marker was produced.
 	for _, tc := range []struct {
 		name      string
 		algorithm string
@@ -54,22 +54,22 @@ func TestSubmitMarkerNamesTheDetectionAlgorithmInTheUserAgent(t *testing.T) {
 		{
 			name:      "current detector",
 			algorithm: "chromaprint:v5",
-			want:      "Silo-Server-TheIntroDB-Plugin/1.1 (detection=chromaprint:v5; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
+			want:      "Silo-Server-TheIntroDB-Plugin/1.0 (detection=chromaprint:v5; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
 		},
 		{
 			name:      "superseded detector",
 			algorithm: "chromaprint:v4",
-			want:      "Silo-Server-TheIntroDB-Plugin/1.1 (detection=chromaprint:v4; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
+			want:      "Silo-Server-TheIntroDB-Plugin/1.0 (detection=chromaprint:v4; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
 		},
 		{
 			name:      "person placed marker",
 			algorithm: "manual:v1",
-			want:      "Silo-Server-TheIntroDB-Plugin/1.1 (detection=manual:v1; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
+			want:      "Silo-Server-TheIntroDB-Plugin/1.0 (detection=manual:v1; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
 		},
 		{
 			name:      "surrounding space",
 			algorithm: "  chromaprint:v5  ",
-			want:      "Silo-Server-TheIntroDB-Plugin/1.1 (detection=chromaprint:v5; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
+			want:      "Silo-Server-TheIntroDB-Plugin/1.0 (detection=chromaprint:v5; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
 		},
 		{
 			name:      "no algorithm",
@@ -81,13 +81,18 @@ func TestSubmitMarkerNamesTheDetectionAlgorithmInTheUserAgent(t *testing.T) {
 			// name itself is carried as it is.
 			name:      "another host's identifier",
 			algorithm: "custom/detector:v1",
-			want:      "Silo-Server-TheIntroDB-Plugin/1.1 (detection=custom/detector:v1; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
+			want:      "Silo-Server-TheIntroDB-Plugin/1.0 (detection=custom/detector:v1; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
 		},
 		{
-			// A comment ends at ")" and cannot hold a backslash, so a value the
-			// grammar refuses is dropped rather than mangled.
-			name:      "unrepresentable value",
-			algorithm: "chromaprint:v5) (injected",
+			// A comment ends at ")", so a value that would close it early is
+			// dropped rather than mangled.
+			name:      "closing parenthesis",
+			algorithm: "chromaprint:v5)",
+			want:      clientUserAgent,
+		},
+		{
+			name:      "opening parenthesis",
+			algorithm: "chromaprint:(v5",
 			want:      clientUserAgent,
 		},
 		{
@@ -104,6 +109,11 @@ func TestSubmitMarkerNamesTheDetectionAlgorithmInTheUserAgent(t *testing.T) {
 			name:      "non ascii",
 			algorithm: "chromaprint:v5\u2713",
 			want:      clientUserAgent,
+		},
+		{
+			name:      "longest kept",
+			algorithm: strings.Repeat("v", maxDetectionLength),
+			want:      "Silo-Server-TheIntroDB-Plugin/1.0 (detection=" + strings.Repeat("v", maxDetectionLength) + "; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
 		},
 		{
 			name:      "over long",
@@ -123,10 +133,11 @@ func TestSubmitMarkerNamesTheDetectionAlgorithmInTheUserAgent(t *testing.T) {
 	}
 }
 
-func TestLookupKeepsThePlainClientIdentity(t *testing.T) {
-	// Only a submission has a marker whose provenance the host can name. A
-	// lookup sends the same identity every other request sends, product token
-	// first, so a proxy's rule keeps matching it.
+func TestLookupAndStatsKeepThePlainClientIdentity(t *testing.T) {
+	// Only a submission has a marker whose provenance the host can name.
+	// Lookups and account statistics send the identity the plugin has always
+	// sent.
+	const want = "Silo-Server-TheIntroDB-Plugin/1.0 (+https://github.com/Silo-Server/silo-plugin-markers-theintrodb)"
 	p, agents := userAgentCapture(t)
 	if _, err := p.FetchMarkers(context.Background(), Request{
 		Kind:          ItemKindEpisode,
@@ -137,10 +148,15 @@ func TestLookupKeepsThePlainClientIdentity(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("FetchMarkers: %v", err)
 	}
-	if got := (*agents)[0]; got != clientUserAgent {
-		t.Errorf("lookup User-Agent = %q, want %q", got, clientUserAgent)
+	if _, err := p.FetchUserStats(context.Background()); err != nil {
+		t.Fatalf("FetchUserStats: %v", err)
 	}
-	if !strings.HasPrefix((*agents)[0], "Silo-Server-TheIntroDB-Plugin/1.1 ") {
-		t.Errorf("User-Agent = %q, want the product token first", (*agents)[0])
+	if len(*agents) != 2 {
+		t.Fatalf("requests = %d, want one lookup and one stats request", len(*agents))
+	}
+	for i, got := range *agents {
+		if got != want {
+			t.Errorf("request %d User-Agent = %q, want %q", i, got, want)
+		}
 	}
 }
