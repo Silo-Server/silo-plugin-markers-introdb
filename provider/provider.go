@@ -56,9 +56,14 @@ func (p *Provider) FetchMarkers(ctx context.Context, req Request) (Result, error
 
 	endsApply := sameRelease(resp, req.Duration)
 	result := Result{}
-	result.Markers = append(result.Markers, segmentMarkers(resp.Intro, MarkerKindIntro, req.Duration, req.AcceptsAbsent)...)
+	// Silo ranks a plugin's absent answer above its own intro and credits
+	// detection, so one TheIntroDB vote would replace an intro or credits
+	// marker Silo detected itself, and no later detection could outvote it.
+	// Until the host weighs the two, only recap and preview, which Silo does
+	// not detect, report an absent answer.
+	result.Markers = append(result.Markers, segmentMarkers(resp.Intro, MarkerKindIntro, req.Duration, false)...)
 	if endsApply {
-		result.Markers = append(result.Markers, segmentMarkers(resp.Credits, MarkerKindCredits, req.Duration, req.AcceptsAbsent)...)
+		result.Markers = append(result.Markers, segmentMarkers(resp.Credits, MarkerKindCredits, req.Duration, false)...)
 	}
 	result.Markers = append(result.Markers, segmentMarkers(resp.Recap, MarkerKindRecap, req.Duration, req.AcceptsAbsent)...)
 	if endsApply {
