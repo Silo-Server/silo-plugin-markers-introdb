@@ -57,6 +57,9 @@ type Request struct {
 	EpisodeNumber int
 	Episode       Episode
 	Duration      time.Duration
+	// AcceptsAbsent is the request's accepts_absent: the host understands an
+	// Absent marker.
+	AcceptsAbsent bool
 }
 
 // Episode is what Silo knows about an episode beyond its series' IDs. All
@@ -84,6 +87,9 @@ type Marker struct {
 	Confidence      float64
 	SubmissionCount int
 	Algorithm       string
+	// Absent asserts the item has no segment of this kind: TheIntroDB's
+	// "no segment" vote. Start and End are unused.
+	Absent bool
 }
 
 // SubmissionRequest describes one segment to contribute. The item fields
@@ -147,9 +153,10 @@ func (e *RetryAfterError) Error() string {
 }
 
 // mediaResponse mirrors the JSON shape returned by GET /v4/media. Each
-// segment kind is an array of zero or more entries; absent fields are decoded
-// as empty slices via Go's zero-value semantics. The episode-list fallback
-// TheIntroDB sends for media without submissions decodes to no segments.
+// segment kind is an array of zero or more entries, and one kind can hold
+// several entries — some episodes have two intros, and credits often surround
+// a scene to keep. The episode-list fallback TheIntroDB sends for media
+// without submissions decodes to no segments.
 type mediaResponse struct {
 	TvdbID int    `json:"tvdb_id"`
 	Type   string `json:"type"`
