@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -323,15 +324,18 @@ func cloudflareBlockError(resp *http.Response) error {
 }
 
 // responseCacheTTL keeps a response for the full TTL only when it has a
-// usable intro and credits. TheIntroDB marks a missing credits segment with a
-// zero-start entry that convertMarkers discards, so counting array entries
-// would cache that miss for a day. The file duration isn't known here, so an
-// open-ended segment counts as usable.
+// usable intro and end credits. TheIntroDB marks a missing credits segment
+// with an entry whose bounds are absent or zero, which convertMarkers
+// discards, so counting array entries would cache that miss for a day. A
+// credits range that starts at 0:00 is an opening sequence Silo drops, so it
+// doesn't count as end credits either. The file duration isn't known here, so
+// an open-ended segment counts as usable.
 func responseCacheTTL(response *mediaResponse) time.Duration {
 	unbounded := time.Duration(math.MaxInt64)
+	endCredits := func(m Marker) bool { return m.Start > 0 }
 	if response == nil ||
 		len(convertMarkers(response.Intro, MarkerKindIntro, unbounded)) == 0 ||
-		len(convertMarkers(response.Credits, MarkerKindCredits, unbounded)) == 0 {
+		!slices.ContainsFunc(convertMarkers(response.Credits, MarkerKindCredits, unbounded), endCredits) {
 		return defaultIncompleteCacheTTL
 	}
 	return defaultCacheTTL

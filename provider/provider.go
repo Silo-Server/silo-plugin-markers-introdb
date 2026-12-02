@@ -122,8 +122,8 @@ func convertMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration t
 		if !validTimestamp(s.StartMs) || !validTimestamp(s.EndMs) {
 			continue
 		}
-		// A "no segment" entry beside a placement is not an answer about the
-		// kind, and it carries no position to serve.
+		// TheIntroDB's "no segment" answer carries no position, so it is
+		// never a range.
 		if isNoSegmentClaim(s) {
 			continue
 		}
@@ -142,6 +142,14 @@ func convertMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration t
 			continue
 		}
 		if !requireEnd && s.StartMs == nil {
+			continue
+		}
+		// A next-episode preview never opens the file, and Silo has no
+		// placement check for previews, so one served at 0:00 would put a
+		// skip button over the opening and could displace another source's
+		// preview. Credits that start at 0:00 still go to Silo, which drops
+		// credits that start before the file's end-credits window.
+		if kind == MarkerKindPreview && start == 0 {
 			continue
 		}
 		// Credits and previews run to the end of the release they were timed

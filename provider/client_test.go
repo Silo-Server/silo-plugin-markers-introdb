@@ -225,6 +225,9 @@ func TestResponseCacheTTLUsesShortTTLUntilIntroAndCreditsExist(t *testing.T) {
 	openEndedCredits := segmentTimestamps{StartMs: ms(1_200_000)}
 	// TheIntroDB's no-credits sentinel: an entry that convertMarkers discards.
 	noCredits := segmentTimestamps{StartMs: ms(0)}
+	// An opening credit sequence filed as credits: forwarded, but Silo drops
+	// credits that start before the end-credits window.
+	openingCredits := segmentTimestamps{StartMs: ms(0), EndMs: ms(89_465)}
 	for _, test := range []struct {
 		name     string
 		response *mediaResponse
@@ -234,6 +237,8 @@ func TestResponseCacheTTLUsesShortTTLUntilIntroAndCreditsExist(t *testing.T) {
 		{name: "intro only", response: &mediaResponse{Intro: []segmentTimestamps{intro}}, want: defaultIncompleteCacheTTL},
 		{name: "no-credits sentinel", response: &mediaResponse{Intro: []segmentTimestamps{intro}, Credits: []segmentTimestamps{noCredits}}, want: defaultIncompleteCacheTTL},
 		{name: "empty entries", response: &mediaResponse{Intro: []segmentTimestamps{{}}, Credits: []segmentTimestamps{{}}}, want: defaultIncompleteCacheTTL},
+		{name: "opening credits only", response: &mediaResponse{Intro: []segmentTimestamps{intro}, Credits: []segmentTimestamps{openingCredits}}, want: defaultIncompleteCacheTTL},
+		{name: "opening and end credits", response: &mediaResponse{Intro: []segmentTimestamps{intro}, Credits: []segmentTimestamps{openingCredits, openEndedCredits}}, want: defaultCacheTTL},
 		{name: "complete", response: &mediaResponse{Intro: []segmentTimestamps{intro}, Credits: []segmentTimestamps{credits}}, want: defaultCacheTTL},
 		{name: "credits to the end of the file", response: &mediaResponse{Intro: []segmentTimestamps{intro}, Credits: []segmentTimestamps{openEndedCredits}}, want: defaultCacheTTL},
 	} {
