@@ -30,14 +30,25 @@ wrong place; intros and recaps are kept.
 
 Every range TheIntroDB serves for a kind is returned, including the two intros
 some episodes have and the separate credits ranges around a scene to keep. The
-plugin skips TheIntroDB's "no segment" answer (an entry with both bounds absent
-or zero) and any range it can't place: an intro or recap without an end, credits
+plugin skips any range it can't place: an intro or recap without an end, credits
 or a preview without a start, a range that ends before it starts or past the end
 of the file (credits and previews may overrun it by up to five minutes, and then
 end with it), and a preview that starts at 0:00, since a next-episode preview
 never opens a file. Credits that start at 0:00, usually an opening credit
 sequence filed under the wrong kind, are returned, and Silo drops them because
 they start before the file's end-credits window.
+
+TheIntroDB answers "this item has no segment of that kind" with a single entry
+whose bounds are both absent or zero, and that entry is never returned as a
+range. For recaps and previews, when Silo asks for such answers
+(`accepts_absent`), the plugin reports one as an absent marker with the vote's
+confidence and submission count; a host that predates the flag reads a marker
+without bounds as covering the whole file, so it is told nothing. Like a range,
+a preview answer from a release more than five minutes off the file is dropped,
+and a fetch confidence floor on this provider drops answers rated below it.
+Intro and credits answers are not reported yet. Silo ranks a plugin's absent
+answer above its own intro and credits detection, so a single vote would replace
+a marker Silo detected itself, and Silo has no way to outvote it later.
 
 Submissions that TheIntroDB cannot accept or could read as a "no segment" vote
 (credits or a preview starting at 0, an intro or recap ending at 0, an empty

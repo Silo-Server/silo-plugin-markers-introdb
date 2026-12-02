@@ -56,15 +56,35 @@ func (p *Provider) FetchMarkers(ctx context.Context, req Request) (Result, error
 
 	endsApply := sameRelease(resp, req.Duration)
 	result := Result{}
-	result.Markers = append(result.Markers, convertMarkers(resp.Intro, MarkerKindIntro, req.Duration)...)
+	// Silo ranks a plugin's absent answer above its own intro and credits
+	// detection, so one TheIntroDB vote would replace an intro or credits
+	// marker Silo detected itself, and no later detection could outvote it.
+	// Until the host weighs the two, only recap and preview, which Silo does
+	// not detect, report an absent answer.
+	result.Markers = append(result.Markers, segmentMarkers(resp.Intro, MarkerKindIntro, req.Duration, false)...)
 	if endsApply {
-		result.Markers = append(result.Markers, convertMarkers(resp.Credits, MarkerKindCredits, req.Duration)...)
+		result.Markers = append(result.Markers, segmentMarkers(resp.Credits, MarkerKindCredits, req.Duration, false)...)
 	}
-	result.Markers = append(result.Markers, convertMarkers(resp.Recap, MarkerKindRecap, req.Duration)...)
+	result.Markers = append(result.Markers, segmentMarkers(resp.Recap, MarkerKindRecap, req.Duration, req.AcceptsAbsent)...)
 	if endsApply {
-		result.Markers = append(result.Markers, convertMarkers(resp.Preview, MarkerKindPreview, req.Duration)...)
+		result.Markers = append(result.Markers, segmentMarkers(resp.Preview, MarkerKindPreview, req.Duration, req.AcceptsAbsent)...)
 	}
 	return result, nil
+}
+
+// segmentMarkers turns one segment kind's entries into markers. TheIntroDB's
+// "no segment" vote is the kind's only entry, with no position; it becomes an
+// absent marker, so the host can tell "this item has none" from no answer. A
+// host without accepts_absent reads a marker without bounds as covering the
+// whole file (marker_provider.proto), so it gets nothing for that kind.
+func segmentMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration time.Duration, acceptsAbsent bool) []Marker {
+	if len(stamps) != 1 || !isNoSegmentClaim(stamps[0]) {
+		return convertMarkers(stamps, kind, totalDuration)
+	}
+	if !acceptsAbsent {
+		return nil
+	}
+	return []Marker{withEvidence(Marker{Kind: kind, Absent: true, Algorithm: Algorithm}, stamps[0])}
 }
 
 // isNoSegmentClaim reports whether one entry is TheIntroDB's answer that the
@@ -88,7 +108,8 @@ const releaseTolerance = 5 * time.Minute
 // whose length matches the file. With no release within the tolerance,
 // TheIntroDB answers with its most-submitted release instead. Intros and
 // recaps, timed from the start, still apply, but credits and previews, which
-// sit toward the end, would land in the wrong place.
+// sit toward the end, would land in the wrong place, and a vote that one is
+// absent may describe a cut that lacks it.
 func sameRelease(resp *mediaResponse, duration time.Duration) bool {
 	if resp.GroupDurationMs == nil || *resp.GroupDurationMs <= 0 || duration <= 0 {
 		return true
@@ -145,16 +166,22 @@ func convertMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration t
 		if end <= start || (totalDuration > 0 && end > totalDuration) {
 			continue
 		}
-		marker := Marker{Kind: kind, Start: start, End: end, Confidence: defaultConfidence, Algorithm: Algorithm}
-		if s.Confidence != nil && *s.Confidence >= 0 && *s.Confidence <= 1 {
-			marker.Confidence = *s.Confidence
-		}
-		if s.SubmissionCount != nil && *s.SubmissionCount > 0 {
-			marker.SubmissionCount = *s.SubmissionCount
-		}
-		markers = append(markers, marker)
+		markers = append(markers, withEvidence(Marker{Kind: kind, Start: start, End: end, Algorithm: Algorithm}, s))
 	}
 	return markers
+}
+
+// withEvidence sets marker's confidence and submission count from TheIntroDB's
+// entry. A confidence that is missing or outside 0-1 leaves defaultConfidence.
+func withEvidence(marker Marker, s segmentTimestamps) Marker {
+	marker.Confidence = defaultConfidence
+	if s.Confidence != nil && *s.Confidence >= 0 && *s.Confidence <= 1 {
+		marker.Confidence = *s.Confidence
+	}
+	if s.SubmissionCount != nil && *s.SubmissionCount > 0 {
+		marker.SubmissionCount = *s.SubmissionCount
+	}
+	return marker
 }
 
 func validTimestamp(ms *int64) bool {

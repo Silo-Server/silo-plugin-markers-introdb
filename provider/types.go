@@ -57,6 +57,9 @@ type Request struct {
 	EpisodeNumber int
 	Episode       Episode
 	Duration      time.Duration
+	// AcceptsAbsent is the request's accepts_absent: the host understands an
+	// Absent marker.
+	AcceptsAbsent bool
 }
 
 // Episode is what Silo knows about an episode beyond its series' IDs. All
@@ -84,6 +87,9 @@ type Marker struct {
 	Confidence      float64
 	SubmissionCount int
 	Algorithm       string
+	// Absent asserts the item has no segment of this kind: TheIntroDB's
+	// "no segment" vote. Start and End are unused.
+	Absent bool
 }
 
 // SubmissionRequest describes one segment to contribute. The item fields

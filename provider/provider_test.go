@@ -90,12 +90,90 @@ func TestProviderKeepsRangesThatStartAtTheBeginning(t *testing.T) {
 	}
 }
 
+func TestProviderReportsNoSegmentAsAnAbsentAnswer(t *testing.T) {
+	// Recap and preview each have only a "no segment" vote, and credits has a
+	// placement. The recap vote carries no confidence and the preview vote one
+	// outside 0-1; both are reported unrated.
+	const body = `{"tvdb_id":81189,"type":"tv","season":5,"episode":16,"group_duration_ms":3329000,
+		"recap":[{"start_ms":0,"end_ms":0,"submission_count":2}],
+		"credits":[{"start_ms":3273872,"end_ms":null,"confidence":0.99,"submission_count":11}],
+		"preview":[{"start_ms":0,"end_ms":0,"confidence":1.5}]}`
+	credits := Marker{Kind: MarkerKindCredits, Start: 3273872 * time.Millisecond, End: 3329 * time.Second, Confidence: 0.99, SubmissionCount: 11, Algorithm: Algorithm}
+	for _, tt := range []struct {
+		name    string
+		accepts bool
+		want    []Marker
+	}{
+		{name: "host understands an absent answer", accepts: true, want: []Marker{
+			credits,
+			{Kind: MarkerKindRecap, Absent: true, SubmissionCount: 2, Algorithm: Algorithm},
+			{Kind: MarkerKindPreview, Absent: true, Algorithm: Algorithm},
+		}},
+		{name: "host reading no bounds as the whole file", accepts: false, want: []Marker{credits}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := episodeReq(map[string]string{ExternalIDKeyTVDB: "81189"})
+			req.Duration = 3329 * time.Second
+			req.AcceptsAbsent = tt.accepts
+			res, err := newProvider(t, body).FetchMarkers(context.Background(), req)
+			if err != nil {
+				t.Fatalf("FetchMarkers: %v", err)
+			}
+			if !reflect.DeepEqual(res.Markers, tt.want) {
+				t.Fatalf("markers = %+v, want %+v", res.Markers, tt.want)
+			}
+		})
+	}
+}
+
+func TestProviderHoldsIntroAndCreditsAnswers(t *testing.T) {
+	// Silo ranks a plugin's absent answer above its own intro and credits
+	// detection, so a vote that either is absent would replace a marker Silo
+	// detected itself. Those answers are not reported, even to a host that
+	// accepts absent markers.
+	const body = `{"tvdb_id":81189,"type":"tv","season":5,"episode":16,"group_duration_ms":3329000,
+		"intro":[{"start_ms":null,"end_ms":null,"confidence":0.9,"submission_count":5}],
+		"credits":[{"start_ms":0,"end_ms":0,"confidence":0.9,"submission_count":5}]}`
+	req := episodeReq(map[string]string{ExternalIDKeyTVDB: "81189"})
+	req.Duration = 3329 * time.Second
+	req.AcceptsAbsent = true
+	res, err := newProvider(t, body).FetchMarkers(context.Background(), req)
+	if err != nil {
+		t.Fatalf("FetchMarkers: %v", err)
+	}
+	if len(res.Markers) != 0 {
+		t.Fatalf("markers = %+v, want no intro or credits answer", res.Markers)
+	}
+}
+
+func TestProviderGatesEndAbsenceOnTheRelease(t *testing.T) {
+	// A release more than five minutes off the file is another cut. Its
+	// previews are dropped, a vote that one is absent included: cuts differ
+	// in exactly those segments. A recap vote, like a recap range, still
+	// applies.
+	const body = `{"tvdb_id":169,"type":"movie","group_duration_ms":7800000,
+		"recap":[{"start_ms":0,"end_ms":0,"confidence":0.7,"submission_count":3}],
+		"credits":[{"start_ms":0,"end_ms":0,"confidence":0.6,"submission_count":1}],
+		"preview":[{"start_ms":0,"end_ms":0,"confidence":0.6,"submission_count":1}]}`
+	movie := Request{Kind: ItemKindMovie, ExternalIDs: map[string]string{ExternalIDKeyTMDB: "603"},
+		Duration: 9000 * time.Second, AcceptsAbsent: true}
+	res, err := newProvider(t, body).FetchMarkers(context.Background(), movie)
+	if err != nil {
+		t.Fatalf("FetchMarkers: %v", err)
+	}
+	want := []Marker{{Kind: MarkerKindRecap, Absent: true, Confidence: 0.7, SubmissionCount: 3, Algorithm: Algorithm}}
+	if !reflect.DeepEqual(res.Markers, want) {
+		t.Fatalf("markers = %+v, want only the recap answer from the other release", res.Markers)
+	}
+}
+
 func TestProviderIgnoresAClaimBesideAPlacement(t *testing.T) {
 	// A "no segment" entry answers for the whole kind, never for one slot in
 	// it: beside a placement it is not an answer and must not suppress it.
 	p := newProvider(t, `{"tvdb_id":121361,"type":"tv","season":1,"episode":1,
 		"intro":[{"start_ms":0,"end_ms":0},{"start_ms":210000,"end_ms":250000}]}`)
 	req := episodeReq(map[string]string{ExternalIDKeyTVDB: "121361"})
+	req.AcceptsAbsent = true
 	res, err := p.FetchMarkers(context.Background(), req)
 	if err != nil {
 		t.Fatalf("FetchMarkers: %v", err)
