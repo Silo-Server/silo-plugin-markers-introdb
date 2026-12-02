@@ -63,9 +63,8 @@ func (s *markerServer) FetchMarkers(ctx context.Context, req *pluginv1.FetchMark
 			SubmissionCount: int32(marker.SubmissionCount),
 			Algorithm:       marker.Algorithm,
 		}
-		// An absent answer has no bounds: start_seconds and end_seconds stay
-		// unset, or a host that reads a segment without bounds as the whole
-		// file plays it (marker_provider.proto, MarkerSegment.absent).
+		// An absent answer leaves start_seconds and end_seconds unset
+		// (marker_provider.proto, MarkerSegment.absent).
 		if marker.Absent {
 			segment.Absent = true
 		} else {

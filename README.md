@@ -34,12 +34,15 @@ range is only discarded when it cannot belong to the file, such as an intro
 ending past its end or a credits range that its release's length cannot place.
 
 TheIntroDB answers "this item has no segment of that kind" with a single entry
-whose bounds are both absent or zero, which is about existence rather than
-position. The plugin reports that as an absent answer — the same shape Silo
-stores when an operator clears a marker — only when the host asks for one
-(`accepts_absent`), because a host that predates the flag reads a marker without
-bounds as covering the whole file. A host without it is told nothing, as
-before.
+whose bounds are both absent or zero. When Silo asks for such answers
+(`accepts_absent`), the plugin reports one as an absent marker with the vote's
+confidence and submission count. A host that predates the flag reads a marker
+without bounds as covering the whole file, so it is told nothing. Like a range,
+a credits or preview answer from a release more than five minutes off the file
+is dropped. Silo ranks an absent answer like any other marker from this
+provider: it keeps Silo's own intro and credits detection from filling that
+kind, and a manual edit still wins. A fetch confidence floor on this provider
+drops answers rated below it.
 
 Submissions that TheIntroDB would read as "no segment" (credits or a preview
 starting at 0, an intro or recap ending at 0, an empty range) or cannot accept

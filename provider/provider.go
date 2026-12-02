@@ -56,69 +56,39 @@ func (p *Provider) FetchMarkers(ctx context.Context, req Request) (Result, error
 
 	endsApply := sameRelease(resp, req.Duration)
 	result := Result{}
-	// Intros and recaps are timed from the start of the file, so a release
-	// whose length differs still places them; credits and previews sit toward
-	// the end and are only served when the release matches. An absence answer
-	// has no position at all, so the release never gates it — see
-	// segmentMarkers.
-	result.Markers = append(result.Markers, segmentMarkers(resp.Intro, MarkerKindIntro, req.Duration, true, req.AcceptsAbsent)...)
-	result.Markers = append(result.Markers, segmentMarkers(resp.Credits, MarkerKindCredits, req.Duration, endsApply, req.AcceptsAbsent)...)
-	result.Markers = append(result.Markers, segmentMarkers(resp.Recap, MarkerKindRecap, req.Duration, true, req.AcceptsAbsent)...)
-	result.Markers = append(result.Markers, segmentMarkers(resp.Preview, MarkerKindPreview, req.Duration, endsApply, req.AcceptsAbsent)...)
+	result.Markers = append(result.Markers, segmentMarkers(resp.Intro, MarkerKindIntro, req.Duration, req.AcceptsAbsent)...)
+	if endsApply {
+		result.Markers = append(result.Markers, segmentMarkers(resp.Credits, MarkerKindCredits, req.Duration, req.AcceptsAbsent)...)
+	}
+	result.Markers = append(result.Markers, segmentMarkers(resp.Recap, MarkerKindRecap, req.Duration, req.AcceptsAbsent)...)
+	if endsApply {
+		result.Markers = append(result.Markers, segmentMarkers(resp.Preview, MarkerKindPreview, req.Duration, req.AcceptsAbsent)...)
+	}
 	return result, nil
 }
 
-// segmentMarkers turns one segment kind's served entries into markers. A kind
-// TheIntroDB answers with its "no segment" vote yields an absent marker, so the
-// host can tell an answer of "this item has none" from having no answer at all.
-// serveRanges is false when the response's release does not match the file:
-// that disqualifies the ranges, which would land in the wrong place, but not an
-// absence answer, which says nothing about position.
-func segmentMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration time.Duration, serveRanges, acceptsAbsent bool) []Marker {
-	claim, isClaim := noSegmentClaim(stamps)
-	if !isClaim {
-		if !serveRanges {
-			return nil
-		}
+// segmentMarkers turns one segment kind's entries into markers. TheIntroDB's
+// "no segment" vote is the kind's only entry, with no position; it becomes an
+// absent marker, so the host can tell "this item has none" from no answer. A
+// host without accepts_absent reads a marker without bounds as covering the
+// whole file (marker_provider.proto), so it gets nothing for that kind.
+func segmentMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration time.Duration, acceptsAbsent bool) []Marker {
+	if len(stamps) != 1 || !isNoSegmentClaim(stamps[0]) {
 		return convertMarkers(stamps, kind, totalDuration)
 	}
-	// A host that predates accepts_absent reads a marker without bounds as
-	// covering the whole file, so it is sent nothing rather than a marker it
-	// would misread.
 	if !acceptsAbsent {
 		return nil
 	}
-	marker := Marker{Kind: kind, Absent: true, Confidence: defaultConfidence, Algorithm: Algorithm}
-	if claim.Confidence != nil && *claim.Confidence >= 0 && *claim.Confidence <= 1 {
-		marker.Confidence = *claim.Confidence
-	}
-	if claim.SubmissionCount != nil && *claim.SubmissionCount > 0 {
-		marker.SubmissionCount = *claim.SubmissionCount
-	}
-	return []Marker{marker}
+	return []Marker{withEvidence(Marker{Kind: kind, Absent: true, Algorithm: Algorithm}, stamps[0])}
 }
 
-// noSegmentClaim reports whether a kind's entries are TheIntroDB's answer that
-// the segment does not exist: a single entry with both bounds absent or zero,
-// which is about existence rather than position and can never be served or
-// grouped as a range. The vote has already run inside TheIntroDB, so an entry
-// beside it means the kind has placements and this is not an answer.
-func noSegmentClaim(stamps []segmentTimestamps) (segmentTimestamps, bool) {
-	if len(stamps) != 1 {
-		return segmentTimestamps{}, false
-	}
-	entry := stamps[0]
-	if isNoSegmentClaim(entry) {
-		return entry, true
-	}
-	return segmentTimestamps{}, false
-}
-
-// isNoSegmentClaim reports whether one entry carries no position at all. Both
-// bounds zero or absent is the whole test: a range that merely starts at the
-// beginning of the file is a placement, and TheIntroDB serves those (a credits
-// block the community placed at 0:00 beside the end-credits block is two
-// ranges, and a post-credits scene is a second, later one).
+// isNoSegmentClaim reports whether one entry is TheIntroDB's answer that the
+// segment does not exist. The API documents that answer as both times null
+// ("Submissions with null times for both start and end are marked as 'no
+// segment'") and serves it as a single entry with both bounds absent or zero.
+// It is about existence, not position, so it is never a range: a segment that
+// merely starts at the beginning of the file is not one, and neither is the
+// second range of a kind that occurs twice.
 func isNoSegmentClaim(entry segmentTimestamps) bool {
 	startAbsent := entry.StartMs == nil || *entry.StartMs == 0
 	endAbsent := entry.EndMs == nil || *entry.EndMs == 0
@@ -133,7 +103,8 @@ const releaseTolerance = 5 * time.Minute
 // whose length matches the file. With no release within the tolerance,
 // TheIntroDB answers with its most-submitted release instead. Intros and
 // recaps, timed from the start, still apply, but credits and previews, which
-// sit toward the end, would land in the wrong place.
+// sit toward the end, would land in the wrong place, and a vote that one is
+// absent may describe a cut that lacks it.
 func sameRelease(resp *mediaResponse, duration time.Duration) bool {
 	if resp.GroupDurationMs == nil || *resp.GroupDurationMs <= 0 || duration <= 0 {
 		return true
@@ -182,16 +153,22 @@ func convertMarkers(stamps []segmentTimestamps, kind MarkerKind, totalDuration t
 		if end <= start || (totalDuration > 0 && end > totalDuration) {
 			continue
 		}
-		marker := Marker{Kind: kind, Start: start, End: end, Confidence: defaultConfidence, Algorithm: Algorithm}
-		if s.Confidence != nil && *s.Confidence >= 0 && *s.Confidence <= 1 {
-			marker.Confidence = *s.Confidence
-		}
-		if s.SubmissionCount != nil && *s.SubmissionCount > 0 {
-			marker.SubmissionCount = *s.SubmissionCount
-		}
-		markers = append(markers, marker)
+		markers = append(markers, withEvidence(Marker{Kind: kind, Start: start, End: end, Algorithm: Algorithm}, s))
 	}
 	return markers
+}
+
+// withEvidence sets marker's confidence and submission count from TheIntroDB's
+// entry. A confidence that is missing or outside 0-1 leaves defaultConfidence.
+func withEvidence(marker Marker, s segmentTimestamps) Marker {
+	marker.Confidence = defaultConfidence
+	if s.Confidence != nil && *s.Confidence >= 0 && *s.Confidence <= 1 {
+		marker.Confidence = *s.Confidence
+	}
+	if s.SubmissionCount != nil && *s.SubmissionCount > 0 {
+		marker.SubmissionCount = *s.SubmissionCount
+	}
+	return marker
 }
 
 func validTimestamp(ms *int64) bool {

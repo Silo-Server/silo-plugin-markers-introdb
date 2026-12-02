@@ -92,16 +92,27 @@ func TestProviderKeepsRangesThatStartAtTheBeginning(t *testing.T) {
 }
 
 func TestProviderReportsNoSegmentAsAnAbsentAnswer(t *testing.T) {
+	// Each kind's only entry is a "no segment" vote except credits, which has
+	// a placement. The intro vote carries no confidence and the preview vote
+	// one outside 0-1; both are reported unrated.
 	const body = `{"tvdb_id":81189,"type":"tv","season":5,"episode":16,"group_duration_ms":3329000,
+		"intro":[{"start_ms":null,"end_ms":null,"submission_count":2}],
 		"recap":[{"start_ms":0,"end_ms":0,"confidence":0.6,"submission_count":1}],
-		"credits":[{"start_ms":3273872,"end_ms":null,"confidence":0.99,"submission_count":11}]}`
+		"credits":[{"start_ms":3273872,"end_ms":null,"confidence":0.99,"submission_count":11}],
+		"preview":[{"start_ms":0,"end_ms":0,"confidence":1.5}]}`
+	credits := Marker{Kind: MarkerKindCredits, Start: 3273872 * time.Millisecond, End: 3329 * time.Second, Confidence: 0.99, SubmissionCount: 11, Algorithm: Algorithm}
 	for _, tt := range []struct {
 		name    string
 		accepts bool
-		absent  bool
+		want    []Marker
 	}{
-		{name: "host understands an absent answer", accepts: true, absent: true},
-		{name: "host reading no bounds as the whole file", accepts: false},
+		{name: "host understands an absent answer", accepts: true, want: []Marker{
+			{Kind: MarkerKindIntro, Absent: true, SubmissionCount: 2, Algorithm: Algorithm},
+			credits,
+			{Kind: MarkerKindRecap, Absent: true, Confidence: 0.6, SubmissionCount: 1, Algorithm: Algorithm},
+			{Kind: MarkerKindPreview, Absent: true, Algorithm: Algorithm},
+		}},
+		{name: "host reading no bounds as the whole file", accepts: false, want: []Marker{credits}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			req := episodeReq(map[string]string{ExternalIDKeyTVDB: "81189"})
@@ -111,24 +122,20 @@ func TestProviderReportsNoSegmentAsAnAbsentAnswer(t *testing.T) {
 			if err != nil {
 				t.Fatalf("FetchMarkers: %v", err)
 			}
-			want := []Marker{
-				{Kind: MarkerKindCredits, Start: 3273872 * time.Millisecond, End: 3329 * time.Second, Confidence: 0.99, SubmissionCount: 11, Algorithm: Algorithm},
-			}
-			if tt.absent {
-				want = append(want, Marker{Kind: MarkerKindRecap, Absent: true, Confidence: 0.6, SubmissionCount: 1, Algorithm: Algorithm})
-			}
-			if !reflect.DeepEqual(res.Markers, want) {
-				t.Fatalf("markers = %+v, want %+v", res.Markers, want)
+			if !reflect.DeepEqual(res.Markers, tt.want) {
+				t.Fatalf("markers = %+v, want %+v", res.Markers, tt.want)
 			}
 		})
 	}
 }
 
-func TestProviderReportsAbsenceFromAnotherRelease(t *testing.T) {
-	// A release whose length differs disqualifies the ranges, which would land
-	// in the wrong place, but not an answer about existence: "this item has no
-	// credits" is as true of the file as of the release it was timed on.
+func TestProviderGatesEndAbsenceOnTheRelease(t *testing.T) {
+	// A release more than five minutes off the file is another cut. Its
+	// credits and previews are dropped, a vote that they are absent included:
+	// cuts differ in exactly those segments. A recap vote, like a recap
+	// range, still applies.
 	const body = `{"tvdb_id":169,"type":"movie","group_duration_ms":7800000,
+		"recap":[{"start_ms":0,"end_ms":0,"confidence":0.7,"submission_count":3}],
 		"credits":[{"start_ms":0,"end_ms":0,"confidence":0.6,"submission_count":1}],
 		"preview":[{"start_ms":7900000,"end_ms":7950000}]}`
 	movie := Request{Kind: ItemKindMovie, ExternalIDs: map[string]string{ExternalIDKeyTMDB: "603"},
@@ -137,9 +144,9 @@ func TestProviderReportsAbsenceFromAnotherRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("FetchMarkers: %v", err)
 	}
-	want := []Marker{{Kind: MarkerKindCredits, Absent: true, Confidence: 0.6, SubmissionCount: 1, Algorithm: Algorithm}}
+	want := []Marker{{Kind: MarkerKindRecap, Absent: true, Confidence: 0.7, SubmissionCount: 3, Algorithm: Algorithm}}
 	if !reflect.DeepEqual(res.Markers, want) {
-		t.Fatalf("markers = %+v, want the absence answer and no range from the other release", res.Markers)
+		t.Fatalf("markers = %+v, want only the recap answer from the other release", res.Markers)
 	}
 }
 
