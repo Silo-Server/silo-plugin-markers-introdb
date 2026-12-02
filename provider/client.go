@@ -24,11 +24,10 @@ const (
 	defaultTimeout  = 15 * time.Second
 	defaultCacheTTL = 24 * time.Hour
 	maxCacheEntries = 1024
-	// The product token identifies this plugin, and its version token names
-	// the release line rather than the manifest's version. Both are sent
-	// first and unchanged on every request, because a proxy's rule matches
-	// the leading token.
-	userAgentProduct = "Silo-Server-TheIntroDB-Plugin/1.1"
+	// Every request's User-Agent starts with userAgentProduct. Only a
+	// submission adds anything to the comment (see submissionUserAgent);
+	// every other request sends clientUserAgent.
+	userAgentProduct = "Silo-Server-TheIntroDB-Plugin/1.0"
 	userAgentURL     = "+https://github.com/Silo-Server/silo-plugin-markers-theintrodb"
 	clientUserAgent  = userAgentProduct + " (" + userAgentURL + ")"
 	// markerDetectionParam names the marker's detection algorithm inside the
@@ -49,14 +48,14 @@ const (
 )
 
 // submissionUserAgent is the User-Agent for a submission whose marker the host
-// describes with a detection algorithm. TheIntroDB stores a submission's
-// User-Agent as its source, so it is the only place the marker's provenance
-// reaches the API, and asking for it there is what lets the community tell a
-// locally detected marker ("chromaprint:v5", "chromaprint:v4" from an older
-// detector) from one a person placed ("manual:v1"). The algorithm rides in the
-// comment, not as a product token, because identifiers such as
-// "chromaprint:v5" are not valid product tokens, and it comes before the URL so
-// a view that clips the line still shows it.
+// describes with a detection algorithm. TheIntroDB's /submit body has no field
+// for how a marker was produced, but TheIntroDB stores the request's User-Agent
+// with the submission and shows it to its moderators. Carrying the algorithm
+// there lets a moderator tell a locally detected marker ("chromaprint:v5", or
+// "chromaprint:v4" from an older detector) from one a person placed
+// ("manual:v1"). TheIntroDB never uses the header to accept, reject, or weigh a
+// submission. The algorithm goes in the comment because identifiers such as
+// "chromaprint:v5" are not valid product tokens.
 func submissionUserAgent(detection string) string {
 	detection = sanitizeDetection(detection)
 	if detection == "" {
@@ -67,10 +66,11 @@ func submissionUserAgent(detection string) string {
 
 // sanitizeDetection returns detection when a User-Agent comment can carry it
 // verbatim, and otherwise empty. The host owns the identifier's alphabet, so
-// only what the grammar forbids is rejected: a comment ends at ")", a backslash
-// starts a quoted pair, and a header is one line of printable text. Anything
-// else is dropped whole rather than escaped, because a mangled identifier tells
-// TheIntroDB nothing and escaping could still break the header.
+// only what the grammar forbids is rejected: a comment ends at ")" and nests at
+// "(", a backslash starts a quoted pair, and a header is one line of printable
+// text. Anything else is dropped whole rather than escaped, because a mangled
+// identifier tells TheIntroDB nothing and escaping could still break the
+// header.
 func sanitizeDetection(detection string) string {
 	detection = strings.TrimSpace(detection)
 	if detection == "" || len(detection) > maxDetectionLength {
@@ -523,8 +523,7 @@ func errorReason(resp *http.Response) string {
 	return reason
 }
 
-// do sends one request. userAgent is the full header value; an empty one sends
-// the plain client identity.
+// do sends one request with userAgent as its User-Agent header.
 func (c *Client) do(ctx context.Context, limiter *rate.Limiter, method, endpoint string, body io.Reader, apiKey, userAgent string) (*http.Response, error) {
 	if err := limiter.Wait(ctx); err != nil {
 		return nil, err
@@ -532,9 +531,6 @@ func (c *Client) do(ctx context.Context, limiter *rate.Limiter, method, endpoint
 	req, err := http.NewRequestWithContext(ctx, method, endpoint, body)
 	if err != nil {
 		return nil, err
-	}
-	if userAgent == "" {
-		userAgent = clientUserAgent
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)

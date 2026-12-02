@@ -34,12 +34,14 @@ are refused locally, and Silo records them as permanent refusals. After
 TheIntroDB rejects the API key, submissions stop for an hour or until the key
 changes or validates.
 
-Every request identifies the plugin as `Silo-Server-TheIntroDB-Plugin/1.1`,
-product token first. A submission adds the algorithm the host named for the
-marker, since TheIntroDB records a submission's `User-Agent` as its source, so a
-locally detected marker (`detection=chromaprint:v5`) stays distinguishable both
-from one a person placed (`detection=manual:v1`) and from one an older detector
-found (`detection=chromaprint:v4`).
+Submissions tell TheIntroDB's moderators how Silo produced each marker.
+TheIntroDB stores a submission's `User-Agent` and shows it to moderators, so the
+plugin adds the detection algorithm the host reports to that header's comment:
+`detection=chromaprint:v5` for a marker this server detected,
+`detection=manual:v1` for one a person placed. The header plays no part in
+whether TheIntroDB accepts a submission. Lookups, account statistics, and
+submissions from a host that names no algorithm send the plugin's plain
+identity.
 
 Each returned segment is preserved, including separate credits ranges around a
 mid-credits scene. Lookup responses are cached for up to 24 hours in a bounded
