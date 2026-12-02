@@ -69,10 +69,9 @@ func TestProviderPreservesSegmentOccurrences(t *testing.T) {
 
 func TestProviderKeepsRangesThatStartAtTheBeginning(t *testing.T) {
 	// TheIntroDB serves a credits block the community placed at the start of
-	// the file beside the end-credits block, and a movie's post-credits scene
-	// as a second, later range. The API marks "no segment" as both times null
-	// or zero, so a range that starts at the beginning is a placement like any
-	// other.
+	// the file beside the end-credits block. The API marks "no segment" as
+	// both times null, so a credits range that starts at the beginning is a
+	// placement; the plugin forwards it, and Silo judges where credits belong.
 	p := newProvider(t, `{"tvdb_id":78857,"type":"tv","season":4,"episode":13,"group_duration_ms":1414000,
 		"credits":[{"start_ms":0,"end_ms":89465,"confidence":0.6,"submission_count":1},
 			{"start_ms":1284000,"end_ms":null,"confidence":0.6,"submission_count":1}]}`)
@@ -132,6 +131,8 @@ func TestProviderValidatesSegmentBounds(t *testing.T) {
 		{name: "no preview with null end", segment: "preview", stamp: `{"start_ms":0,"end_ms":null}`, duration: 30 * time.Minute},
 		{name: "no preview with omitted end", segment: "preview", stamp: `{"start_ms":0}`, duration: 30 * time.Minute},
 		{name: "no preview with zero end", segment: "preview", stamp: `{"start_ms":0,"end_ms":0}`, duration: 30 * time.Minute},
+		{name: "preview from file start", segment: "preview", stamp: `{"start_ms":0,"end_ms":30000}`, duration: 30 * time.Minute},
+		{name: "preview from file start to its end", segment: "preview", stamp: `{"start_ms":0,"end_ms":1802000}`, duration: 30 * time.Minute},
 		{name: "negative start", segment: "intro", stamp: `{"start_ms":-1,"end_ms":60000}`, duration: 30 * time.Minute},
 		{name: "negative end", segment: "recap", stamp: `{"start_ms":0,"end_ms":-1}`, duration: 30 * time.Minute},
 		{name: "overflowing start", segment: "intro", stamp: `{"start_ms":9223372036854775807,"end_ms":60000}`, duration: 30 * time.Minute},

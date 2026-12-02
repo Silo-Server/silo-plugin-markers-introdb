@@ -28,23 +28,26 @@ TheIntroDB answers with a release more than five minutes longer or shorter than
 the file, its credits and previews are dropped, since they would land in the
 wrong place; intros and recaps are kept.
 
-Every entry TheIntroDB serves is preserved, including the two intros some
-episodes have and the separate credits ranges that surround a scene to keep: a
-range is only discarded when it cannot belong to the file, such as an intro
-ending past its end or a credits range that its release's length cannot place.
+Every range TheIntroDB serves for a kind is returned, including the two intros
+some episodes have and the separate credits ranges around a scene to keep. The
+plugin skips TheIntroDB's "no segment" answer (an entry with both bounds absent
+or zero) and any range it can't place: an intro or recap without an end, credits
+or a preview without a start, a range that ends before it starts or past the end
+of the file (credits and previews may overrun it by up to five minutes, and then
+end with it), and a preview that starts at 0:00, since a next-episode preview
+never opens a file. Credits that start at 0:00, usually an opening credit
+sequence filed under the wrong kind, are returned, and Silo drops them because
+they start before the file's end-credits window.
 
-Submissions that TheIntroDB would read as "no segment" (credits or a preview
-starting at 0, an intro or recap ending at 0, an empty range) or cannot accept
-are refused locally, and Silo records them as permanent refusals. Refusing a
-credits range that starts at 0 is deliberate and matches TheIntroDB's
-submission guidelines, which put a start-of-episode credit sequence under
-`intro`; a lookup still forwards one the API serves, because the community's own
-vote decides what the database answers. After
-TheIntroDB rejects the API key, submissions stop for an hour or until the key
-changes or validates.
+Submissions that TheIntroDB cannot accept or could read as a "no segment" vote
+(credits or a preview starting at 0, an intro or recap ending at 0, an empty
+range) are refused locally, and Silo records them as permanent refusals.
+TheIntroDB's submission guidelines file an opening credit sequence under
+`intro`, not `credits`. After TheIntroDB rejects the API key, submissions stop
+for an hour or until the key changes or validates.
 
-Lookup responses are cached for up to 24 hours in a bounded
-cache; changing credentials or submitting a marker clears that cache. The
+Lookup responses are cached for up to 24 hours in a bounded cache; changing
+credentials or submitting a marker clears that cache. The
 lookup rate follows the ceiling TheIntroDB reports in `X-RateLimit-Limit`.
 Quota responses include the upstream reset delay so Silo can schedule the next
 lookup. Reaching TheIntroDB's daily limit for a single title fails only that
