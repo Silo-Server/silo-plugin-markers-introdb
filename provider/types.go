@@ -98,6 +98,11 @@ type SubmissionRequest struct {
 	Start         *time.Duration
 	End           *time.Duration
 	Duration      time.Duration
+	// Algorithm is the host's identifier for the detector that produced the
+	// marker, e.g. "chromaprint:v5" or "manual:v1", or empty when the host
+	// does not name one. TheIntroDB records a submission's User-Agent as its
+	// source, so the identifier is carried there (see submissionUserAgent).
+	Algorithm string
 }
 
 const (

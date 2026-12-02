@@ -171,6 +171,7 @@ func submissionFromProto(req *pluginv1.SubmitMarkerRequest) provider.SubmissionR
 		Episode:       episodeFromProto(req.GetEpisodeExternalIds(), req.GetEpisodeNumbering(), req.GetEpisodeTitle()),
 		Segment:       markerKind(req.GetSegment()),
 		Duration:      secondsDuration(req.GetDurationSeconds()),
+		Algorithm:     strings.TrimSpace(req.GetAlgorithm()),
 	}
 	if req.StartSeconds != nil {
 		start := secondsDuration(req.GetStartSeconds())
