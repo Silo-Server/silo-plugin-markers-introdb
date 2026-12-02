@@ -77,15 +77,32 @@ func TestSubmitMarkerNamesTheDetectionAlgorithmInTheUserAgent(t *testing.T) {
 			want:      clientUserAgent,
 		},
 		{
-			// A comment ends at ")" and a header cannot hold a line break, so
-			// a value the comment cannot carry is dropped rather than mangled.
+			// The host owns the alphabet, so an identifier this plugin does not
+			// name itself is carried as it is.
+			name:      "another host's identifier",
+			algorithm: "custom/detector:v1",
+			want:      "Silo-Server-TheIntroDB-Plugin/1.1 (detection=custom/detector:v1; +https://github.com/Silo-Server/silo-plugin-markers-theintrodb)",
+		},
+		{
+			// A comment ends at ")" and cannot hold a backslash, so a value the
+			// grammar refuses is dropped rather than mangled.
 			name:      "unrepresentable value",
 			algorithm: "chromaprint:v5) (injected",
 			want:      clientUserAgent,
 		},
 		{
+			name:      "backslash",
+			algorithm: `chromaprint\v5`,
+			want:      clientUserAgent,
+		},
+		{
 			name:      "header injection",
 			algorithm: "chromaprint:v5\r\nX-Thing: 1",
+			want:      clientUserAgent,
+		},
+		{
+			name:      "non ascii",
+			algorithm: "chromaprint:v5\u2713",
 			want:      clientUserAgent,
 		},
 		{

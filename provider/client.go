@@ -66,21 +66,18 @@ func submissionUserAgent(detection string) string {
 }
 
 // sanitizeDetection returns detection when a User-Agent comment can carry it
-// verbatim, and otherwise empty. A comment ends at ")" and cannot hold a
-// backslash, and a header cannot hold a control character, so a value with
-// anything outside a short identifier alphabet is dropped instead of escaped:
-// an identifier that cannot be read as one tells TheIntroDB nothing, and
-// mangling it could break the header.
+// verbatim, and otherwise empty. The host owns the identifier's alphabet, so
+// only what the grammar forbids is rejected: a comment ends at ")", a backslash
+// starts a quoted pair, and a header is one line of printable text. Anything
+// else is dropped whole rather than escaped, because a mangled identifier tells
+// TheIntroDB nothing and escaping could still break the header.
 func sanitizeDetection(detection string) string {
 	detection = strings.TrimSpace(detection)
 	if detection == "" || len(detection) > maxDetectionLength {
 		return ""
 	}
 	for _, r := range detection {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == ':' || r == '-' || r == '_' || r == '.' || r == '+':
-		default:
+		if r < ' ' || r > '~' || r == '(' || r == ')' || r == '\\' {
 			return ""
 		}
 	}
